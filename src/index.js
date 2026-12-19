@@ -32,7 +32,7 @@ const params = {
   size: 3, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
   colorMode: 0, tint: '#7cc4ff', brightness: 1, round: false, additive: false,
   playbackRate: 1, playing: true, autoRotate: false, rotateSpeed: 1, background: '#000000',
-  particles: 0,
+  particles: 0, mouse: true, mouseRadius: 0.2, mouseForce: 60,
 }
 
 const u = (value) => ({ value })
@@ -42,6 +42,7 @@ const material = new THREE.ShaderMaterial({
     uJitter: u(params.jitter), uSpeed: u(params.speed), uSize: u(params.size), uThreshold: u(params.threshold),
     uWave: u(params.wave), uColorMode: u(params.colorMode), uTint: u(new THREE.Color(params.tint)),
     uBrightness: u(params.brightness), uRound: u(params.round),
+    uMouse: u(new THREE.Vector2(10, 10)), uAspect: u(innerWidth / innerHeight), uMouseRadius: u(params.mouseRadius), uMouseForce: u(0),
   },
   vertexShader: vertex,
   fragmentShader: fragment,
@@ -93,6 +94,11 @@ bindU(motion, 'jitter', 'uJitter', { min: 0, max: 10, step: 0.1 })
 bindU(motion, 'wave', 'uWave', { min: 0, max: 120 })
 bindU(motion, 'speed', 'uSpeed', { label: 'anim speed', min: 0, max: 5, step: 0.05 })
 
+const mouseFolder = pane.addFolder({ title: 'Mouse', expanded: false })
+mouseFolder.addBinding(params, 'mouse', { label: 'push particles' })
+bindU(mouseFolder, 'mouseRadius', 'uMouseRadius', { label: 'radius', min: 0.03, max: 0.8, step: 0.01 })
+mouseFolder.addBinding(params, 'mouseForce', { label: 'force', min: 0, max: 200 })
+
 const look = pane.addFolder({ title: 'Colour', expanded: false })
 bindU(look, 'colorMode', 'uColorMode', { label: 'mode', options: { video: 0, mono: 1, tint: 2 } })
 look.addBinding(params, 'tint').on('change', ({ value }) => material.uniforms.uTint.value.set(value))
@@ -120,13 +126,26 @@ addEventListener('drop', (e) => { e.preventDefault(); useFile(e.dataTransfer.fil
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
+  material.uniforms.uAspect.value = camera.aspect
   renderer.setSize(innerWidth, innerHeight)
 })
+
+// Mouse: particles near the pointer on screen are pushed away (the shader compares screen positions)
+const mouseTarget = new THREE.Vector2(10, 10)
+let hovering = false
+renderer.domElement.addEventListener('pointermove', (e) => {
+  mouseTarget.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1)
+  hovering = true
+})
+renderer.domElement.addEventListener('pointerleave', () => (hovering = false))
 
 load(VIDEO_URL)
 const clock = new THREE.Clock()
 renderer.setAnimationLoop(() => {
   material.uniforms.time.value = clock.getElapsedTime()
+  const { uMouse, uMouseForce } = material.uniforms
+  uMouse.value.lerp(mouseTarget, 0.2)
+  uMouseForce.value += ((params.mouse && hovering ? params.mouseForce : 0) - uMouseForce.value) * 0.08
   controls.update()
   renderer.render(scene, camera)
 })

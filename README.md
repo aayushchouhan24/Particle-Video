@@ -14,6 +14,7 @@ Any video turned into a 3D point cloud. Every point takes its colour from a vide
 - Tweakpane panel: particle density and count, point size and shape, depth, swirl, jitter, wave, animation speed
 - Colour modes (video, mono, tint), brightness, additive glow, background
 - Playback speed, pause, auto-rotate camera
+- Move the mouse over the video to push the particles away (radius and force in the Mouse panel)
 
 ## Built with
 
