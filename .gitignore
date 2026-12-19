@@ -1,0 +1,7 @@
+node_modules
+dist
+.cache
+.parcel-cache
+.env*
+*.pem
+public/video.mp4
