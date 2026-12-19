@@ -23,7 +23,7 @@
     plugins.push(
       new CopyWebpackPlugin({
         patterns: [
-          { from: 'public', to: '', globOptions: { ignore: process.env.VIDEO_URL ? ['**/video.mp4'] : [] } },
+          { from: 'public', to: '', globOptions: { ignore: process.env.VIDEO_URL ? ['**/video.mp4'] : [] }, noErrorOnMissing: true },
         ],
       })
     );
