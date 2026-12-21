@@ -26,13 +26,12 @@ void main(){
     pos.z += cos(t * random.z) * 4. * uJitter;
     pos.z += sin(pos.x * .02 + t * 2.) * uWave;
 
-    // mouse / hands (Text From Shader physics, src/sand)
-    pos += touchOffset(uPlane);
-
     pos.x *= uScale + (sin(pos.y * .01 + t * 2.) * (1. - uScale));
     pos.y *= uScale + (cos(pos.z * .01 + t * 2.) * (1. - uScale));
 
     vec4 viewPosition = viewMatrix * modelMatrix * vec4(pos, 1.);
+    // mouse / hands (Text From Shader physics, src/sand): offset in screen heights, applied facing the camera
+    viewPosition.xyz += touchView(uv, -viewPosition.z);
     gl_Position = projectionMatrix * viewPosition;
     // hide points darker than the threshold
     gl_PointSize = lum < uThreshold ? 0. : uSize * 800. / -viewPosition.z;

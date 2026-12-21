@@ -10,40 +10,36 @@ const W = 7.5, MAX_COL = 60
 const BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 8], [9, 10], [10, 11], [11, 12], [13, 14], [14, 15], [15, 16], [17, 18], [18, 19], [19, 20]]
 const PALM = [[0, 5], [0, 9], [0, 13], [0, 17], [5, 9], [9, 13], [13, 17], [5, 17], [1, 5]]
 
-// read per particle in the vertex shader: aRef = this particle's texel in the state textures
+// read in the vertex shader: the offset is in screen heights, applied in view space, so it lines up with the cursor
 export const displaceChunk = /* glsl */ `
 uniform sampler2D tSandOff;
-attribute vec2 aRef;
-vec3 touchOffset(vec2 plane) { return texture2D(tSandOff, aRef).xyz * plane.y; }
+uniform float uTanHalf;
+vec3 touchView(vec2 uv, float dist) { return texture2D(tSandOff, uv).xyz * 2. * uTanHalf * dist; }
 `
+const MAX_CELLS = 1 << 20 // the sim grid is capped near 1M cells; denser videos share a cell between a few particles
 
-export function createSand({ renderer, folder, toUv, aspect, onCamBg = () => {} }) {
+export function createSand({ renderer, camera, material, folder, onCamBg = () => {} }) {
   // same controls and defaults as Text From Shader's Physics panel
   const P = { feel: 'sand', flow: 1, spring: 22, heal: 0.35, damping: 3.2, force: 40, radius: 0.9, handSize: 1, mouse: true, camBg: false, hands: false }
-  const uniforms = { tSandOff: { value: null } }
+  const uniforms = { tSandOff: { value: null }, uTanHalf: { value: 1 } }
   let gpu = null, vOff, vVel, size = 0
 
-  function resize(geometry) {
-    const uv = geometry.attributes.uv, n = uv.count
-    size = Math.ceil(Math.sqrt(n))
+  function resize(cols, rows) {
+    const k = Math.min(1, Math.sqrt(MAX_CELLS / (cols * rows)))
+    const sx = Math.max(1, Math.round(cols * k)), sy = Math.max(1, Math.round(rows * k))
     gpu?.dispose()
-    gpu = new GPUComputationRenderer(size, size, renderer)
-    if (renderer.capabilities.isWebGL2 === false) gpu.setDataType(THREE.HalfFloatType)
-    const t0 = gpu.createTexture(), t1 = gpu.createTexture(), rest = gpu.createTexture()
-    const ref = new Float32Array(n * 2)
-    for (let i = 0; i < n; i++) {
-      rest.image.data.set([uv.getX(i), uv.getY(i), Math.random(), 1], i * 4)
-      ref[i * 2] = ((i % size) + 0.5) / size; ref[i * 2 + 1] = (Math.floor(i / size) + 0.5) / size
-    }
-    geometry.setAttribute('aRef', new THREE.BufferAttribute(ref, 2))
-    vOff = gpu.addVariable('tOff', offShader, t0)
-    vVel = gpu.addVariable('tVel', velShader, t1)
+    gpu = new GPUComputationRenderer(sx, sy, renderer)
+    gpu.setDataType(THREE.HalfFloatType)
+    vOff = gpu.addVariable('tOff', offShader, gpu.createTexture())
+    vVel = gpu.addVariable('tVel', velShader, gpu.createTexture())
     gpu.setVariableDependencies(vOff, [vOff, vVel])
     gpu.setVariableDependencies(vVel, [vOff, vVel])
-    const u = (value) => ({ value })
+    const u = (value) => ({ value }), M = material.uniforms
     Object.assign(vOff.material.uniforms, { uDt: u(0) })
     Object.assign(vVel.material.uniforms, {
-      tRest: u(rest), uDt: u(0), uTime: u(0), uAsp: u(1), uFeel: u(0), uSpring: u(0), uDamp: u(0), uForce: u(0), uHeal: u(0), uFlow: u(0),
+      videoTexture: M.videoTexture, uPlane: M.uPlane, uDepth: M.uDepth, uWave: M.uWave, uScale: M.uScale,
+      uViewProj: u(new THREE.Matrix4()), uT: u(0), uScreenAsp: u(1), uBox: u(new THREE.Vector4()),
+      uDt: u(0), uTime: u(0), uFeel: u(0), uSpring: u(0), uDamp: u(0), uForce: u(0), uHeal: u(0), uFlow: u(0),
       uCount: u(0), uA: u([...Array(MAX_COL)].map(() => new THREE.Vector4())), uV: u([...Array(MAX_COL)].map(() => new THREE.Vector4())), uR: u([...Array(MAX_COL)].map(() => new THREE.Vector2())),
     })
     const err = gpu.init()
@@ -76,7 +72,7 @@ export function createSand({ renderer, folder, toUv, aspect, onCamBg = () => {} 
     const sx = innerWidth / 2 + (0.5 - px) * vw * sc, sy = innerHeight / 2 + (py - 0.5) * vh * sc
     return [(sx / innerWidth) * 2 - 1, -(sy / innerHeight) * 2 + 1]
   }
-  const toH = (nx, ny) => { const q = toUv(nx, ny); return q && [q[0] * aspect(), q[1]] } // plane-height units
+  const toH = (nx, ny) => [nx * 0.5 * innerWidth / innerHeight, ny * 0.5] // screen heights, from the screen centre
 
   // Hands: same as Text: finger and palm capsules, depth from MediaPipe z plus apparent size
   const hs = [{ ref: 0, prev: null }, { ref: 0, prev: null }]
@@ -163,9 +159,17 @@ export function createSand({ renderer, folder, toUv, aspect, onCamBg = () => {} 
     caps = caps.slice(0, MAX_COL)
     caps.forEach((c, i) => { U.uA.value[i].set(c.ax, c.ay, c.bx, c.by); U.uV.value[i].set(c.vx, c.vy, c.vz, c.z); U.uR.value[i].set(c.r, c.flat || 0) })
     U.uCount.value = caps.length
+    // box around every collider, so far cells skip the loop
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (const c of caps) { x0 = Math.min(x0, c.ax - c.r, c.bx - c.r); y0 = Math.min(y0, c.ay - c.r, c.by - c.r); x1 = Math.max(x1, c.ax + c.r, c.bx + c.r); y1 = Math.max(y1, c.ay + c.r, c.by + c.r) }
+    U.uBox.value.set(x0, y0, x1, y1)
+    camera.updateMatrixWorld()
+    U.uViewProj.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    U.uScreenAsp.value = innerWidth / innerHeight
+    U.uT.value = material.uniforms.time.value * material.uniforms.uSpeed.value
+    uniforms.uTanHalf.value = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
     U.uDt.value = vOff.material.uniforms.uDt.value = dt
     U.uTime.value = T
-    U.uAsp.value = aspect()
     U.uFeel.value = { sand: 0, spring: 1, silk: 2 }[P.feel]
     U.uSpring.value = 6 + P.spring
     U.uDamp.value = P.damping

@@ -60,7 +60,7 @@ function build() {
   geometry.setAttribute('random', new THREE.BufferAttribute(new Float32Array(n * 3).map(() => Math.random() * 3), 3))
   points = new THREE.Points(geometry, material)
   scene.add(points)
-  touch.resize(geometry)
+  touch.resize(Math.max(1, Math.round(w / d)) + 1, Math.max(1, Math.round(h / d)) + 1)
   params.particles = n
   material.uniforms.uPlane.value.set(w, h)
   pane.refresh()
@@ -126,22 +126,12 @@ addEventListener('drop', (e) => { e.preventDefault(); useFile(e.dataTransfer.fil
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
-  material.uniforms.uAspect.value = camera.aspect
   renderer.setSize(innerWidth, innerHeight)
 })
 
 // Mouse and webcam hands: Text From Shader's physics, per particle on the GPU (src/sand)
-const ray = new THREE.Raycaster(), hit = new THREE.Vector3(), plane0 = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
-// screen point (NDC) -> uv on the video plane (z = 0)
-function toUv(nx, ny) {
-  const p = material.uniforms.uPlane.value
-  ray.setFromCamera({ x: nx, y: ny }, camera)
-  if (!ray.ray.intersectPlane(plane0, hit)) return null
-  return [hit.x / p.x + 0.5, hit.y / p.y + 0.5]
-}
 const touch = createSand({
-  renderer, folder: mouseFolder, toUv,
-  aspect: () => material.uniforms.uPlane.value.x / material.uniforms.uPlane.value.y,
+  renderer, camera, material, folder: mouseFolder,
   onCamBg: (on) => renderer.setClearColor(params.background, on ? 0 : 1),
 })
 Object.assign(material.uniforms, touch.uniforms)
