@@ -1,0 +1,180 @@
+// Mouse and webcam hands for Particle Video, with the exact physics of Text From Shader (src/index.js step()),
+// run per particle on the GPU (vel.glsl, off.glsl). Text's world units are 7.5 per screen height; here
+// lengths are in video-plane heights, so every Text value is divided by 7.5 (W) and the feel matches.
+import * as THREE from 'three'
+import { GPUComputationRenderer } from 'three/examples/jsm/misc/GPUComputationRenderer.js'
+import velShader from './vel.glsl'
+import offShader from './off.glsl'
+
+const W = 7.5, MAX_COL = 60
+const BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 8], [9, 10], [10, 11], [11, 12], [13, 14], [14, 15], [15, 16], [17, 18], [18, 19], [19, 20]]
+const PALM = [[0, 5], [0, 9], [0, 13], [0, 17], [5, 9], [9, 13], [13, 17], [5, 17], [1, 5]]
+
+// read per particle in the vertex shader: aRef = this particle's texel in the state textures
+export const displaceChunk = /* glsl */ `
+uniform sampler2D tSandOff;
+attribute vec2 aRef;
+vec3 touchOffset(vec2 plane) { return texture2D(tSandOff, aRef).xyz * plane.y; }
+`
+
+export function createSand({ renderer, folder, toUv, aspect, onCamBg = () => {} }) {
+  // same controls and defaults as Text From Shader's Physics panel
+  const P = { feel: 'sand', flow: 1, spring: 22, heal: 0.35, damping: 3.2, force: 40, radius: 0.9, handSize: 1, mouse: true, camBg: false, hands: false }
+  const uniforms = { tSandOff: { value: null } }
+  let gpu = null, vOff, vVel, size = 0
+
+  function resize(geometry) {
+    const uv = geometry.attributes.uv, n = uv.count
+    size = Math.ceil(Math.sqrt(n))
+    gpu?.dispose()
+    gpu = new GPUComputationRenderer(size, size, renderer)
+    if (renderer.capabilities.isWebGL2 === false) gpu.setDataType(THREE.HalfFloatType)
+    const t0 = gpu.createTexture(), t1 = gpu.createTexture(), rest = gpu.createTexture()
+    const ref = new Float32Array(n * 2)
+    for (let i = 0; i < n; i++) {
+      rest.image.data.set([uv.getX(i), uv.getY(i), Math.random(), 1], i * 4)
+      ref[i * 2] = ((i % size) + 0.5) / size; ref[i * 2 + 1] = (Math.floor(i / size) + 0.5) / size
+    }
+    geometry.setAttribute('aRef', new THREE.BufferAttribute(ref, 2))
+    vOff = gpu.addVariable('tOff', offShader, t0)
+    vVel = gpu.addVariable('tVel', velShader, t1)
+    gpu.setVariableDependencies(vOff, [vOff, vVel])
+    gpu.setVariableDependencies(vVel, [vOff, vVel])
+    const u = (value) => ({ value })
+    Object.assign(vOff.material.uniforms, { uDt: u(0) })
+    Object.assign(vVel.material.uniforms, {
+      tRest: u(rest), uDt: u(0), uTime: u(0), uAsp: u(1), uFeel: u(0), uSpring: u(0), uDamp: u(0), uForce: u(0), uHeal: u(0), uFlow: u(0),
+      uCount: u(0), uA: u([...Array(MAX_COL)].map(() => new THREE.Vector4())), uV: u([...Array(MAX_COL)].map(() => new THREE.Vector4())), uR: u([...Array(MAX_COL)].map(() => new THREE.Vector2())),
+    })
+    const err = gpu.init()
+    if (err) console.error(err)
+  }
+
+  // Mouse: Text moves the collider from last step's spot to the cursor, velocity capped at 25 world/s
+  let pointer = null, moved = false
+  const mouse = { on: false, x: 0, y: 0, px: 0, py: 0, vx: 0, vy: 0 }
+  const el = renderer.domElement
+  el.addEventListener('pointermove', (e) => { pointer = [(e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1]; moved = true })
+  el.addEventListener('pointerleave', () => (pointer = null))
+
+  // Webcam: one stream for hands and the optional background (mirrored, cover, between page and canvas)
+  const cam = Object.assign(document.createElement('video'), { muted: true, playsInline: true })
+  cam.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);filter:brightness(.45) saturate(.8);z-index:0;display:none'
+  document.body.prepend(cam)
+  el.style.position = 'relative'; el.style.zIndex = 1
+  document.head.append(Object.assign(document.createElement('style'), { textContent: '.tp-dfwv{z-index:3}' }))
+  let camP = null
+  const getCam = () => (camP ||= navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } }).then(async (st) => { cam.srcObject = st; await cam.play(); return cam }))
+  async function toggleCamBg() {
+    try { await getCam() } catch { alert('Camera unavailable.'); return }
+    P.camBg = !P.camBg
+    cam.style.display = P.camBg ? 'block' : 'none'
+    onCamBg(P.camBg)
+  }
+  const camToNdc = (px, py) => {
+    const vw = cam.videoWidth || 16, vh = cam.videoHeight || 9, sc = Math.max(innerWidth / vw, innerHeight / vh)
+    const sx = innerWidth / 2 + (0.5 - px) * vw * sc, sy = innerHeight / 2 + (py - 0.5) * vh * sc
+    return [(sx / innerWidth) * 2 - 1, -(sy / innerHeight) * 2 + 1]
+  }
+  const toH = (nx, ny) => { const q = toUv(nx, ny); return q && [q[0] * aspect(), q[1]] } // plane-height units
+
+  // Hands: same as Text: finger and palm capsules, depth from MediaPipe z plus apparent size
+  const hs = [{ ref: 0, prev: null }, { ref: 0, prev: null }]
+  let handCaps = []
+  async function startHands() {
+    if (P.hands) return
+    P.hands = true
+    try {
+      const cdn = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14'
+      const { FilesetResolver, HandLandmarker } = await import(/* webpackIgnore: true */ cdn + '/vision_bundle.mjs')
+      const files = await FilesetResolver.forVisionTasks(cdn + '/wasm')
+      const tracker = await HandLandmarker.createFromOptions(files, {
+        baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: 'GPU' },
+        runningMode: 'VIDEO', numHands: 2,
+      })
+      await getCam()
+      let last = performance.now()
+      const loop = () => {
+        const now = performance.now(), dt = Math.max(8, now - last) / 1000
+        last = now
+        const res = (tracker.detectForVideo(cam, now).landmarks || []).slice(0, 2), caps = []
+        const cl = (q, m) => THREE.MathUtils.clamp(q, -m, m)
+        for (let hi = 0; hi < 2; hi++) {
+          const lm = res[hi], st = hs[hi]
+          if (!lm) { st.prev = null; st.ref = 0; continue }
+          const pts = lm.map((p) => toH(...camToNdc(p.x, p.y)))
+          if (pts.some((q) => !q)) continue
+          const size = Math.hypot(pts[0][0] - pts[9][0], pts[0][1] - pts[9][1]) // wrist to middle knuckle, bigger = closer
+          st.ref = st.ref ? st.ref + (size - st.ref) * 0.01 : size
+          const depth = cl((size / st.ref - 1) * 6, 3) / W
+          const cur = pts.map(([x, y], i) => {
+            const z = depth - lm[i].z * 10 / W, o = st.prev?.[i]
+            return { x, y, z, vx: o ? cl((x - o.x) / dt, 40 / W) : 0, vy: o ? cl((y - o.y) / dt, 40 / W) : 0, vz: o ? cl((z - o.z) / dt, 40 / W) : 0 }
+          })
+          st.prev = cur
+          const finger = size * 0.22 * (size / st.ref) * P.handSize, palm = size * 0.42 * (size / st.ref) * P.handSize
+          for (const [list, r] of [[BONES, finger], [PALM, palm]]) for (const [i, k] of list) {
+            const A = cur[i], B = cur[k]
+            caps.push({ ax: A.x, ay: A.y, bx: B.x, by: B.y, r, z: (A.z + B.z) / 2, vx: (A.vx + B.vx) / 2, vy: (A.vy + B.vy) / 2, vz: (A.vz + B.vz) / 2 })
+          }
+        }
+        handCaps = caps
+        requestAnimationFrame(loop)
+      }
+      loop()
+    } catch (err) {
+      console.error(err)
+      P.hands = false
+      alert('Camera unavailable: use the mouse.')
+    }
+  }
+
+  if (folder) {
+    folder.addButton({ title: 'Use my hands (webcam)' }).on('click', startHands)
+    folder.addButton({ title: 'Webcam background on/off' }).on('click', toggleCamBg)
+    folder.addBinding(P, 'mouse', { label: 'mouse pushes' })
+    folder.addBinding(P, 'feel', { options: { sand: 'sand', 'old (bouncy)': 'spring', silk: 'silk' } })
+    folder.addBinding(P, 'flow', { label: 'heal swirl', min: 0, max: 3 })
+    folder.addBinding(P, 'spring', { label: 'pull to shape', min: 4, max: 60 })
+    folder.addBinding(P, 'heal', { label: 'heal speed', min: 0.05, max: 2 })
+    folder.addBinding(P, 'damping', { min: 0.5, max: 10 })
+    folder.addBinding(P, 'force', { label: 'push force', min: 5, max: 120 })
+    folder.addBinding(P, 'radius', { label: 'mouse radius', min: 0.2, max: 3 })
+    folder.addBinding(P, 'handSize', { label: 'hand thickness', min: 0.3, max: 3 })
+  }
+
+  let T = 0
+  function step(dt, active = true) {
+    if (!gpu) return
+    T += dt
+    let caps = handCaps
+    if (!caps.length && P.mouse && pointer && active) {
+      const q = toH(pointer[0], pointer[1])
+      if (q) {
+        if (mouse.on && moved) { mouse.vx = THREE.MathUtils.clamp((q[0] - mouse.x) / dt, -25 / W, 25 / W); mouse.vy = THREE.MathUtils.clamp((q[1] - mouse.y) / dt, -25 / W, 25 / W) }
+        mouse.px = mouse.on ? mouse.x : q[0]; mouse.py = mouse.on ? mouse.y : q[1]
+        mouse.x = q[0]; mouse.y = q[1]; mouse.on = true
+        caps = [{ ax: mouse.px, ay: mouse.py, bx: mouse.x, by: mouse.y, r: P.radius / W * (P.feel === 'silk' ? 1.8 : 1), z: 0, vx: mouse.vx, vy: mouse.vy, vz: 0, flat: 1 }]
+      } else mouse.on = false
+    } else mouse.on = false
+    moved = false
+    mouse.vx *= 0.8; mouse.vy *= 0.8
+    const U = vVel.material.uniforms
+    caps = caps.slice(0, MAX_COL)
+    caps.forEach((c, i) => { U.uA.value[i].set(c.ax, c.ay, c.bx, c.by); U.uV.value[i].set(c.vx, c.vy, c.vz, c.z); U.uR.value[i].set(c.r, c.flat || 0) })
+    U.uCount.value = caps.length
+    U.uDt.value = vOff.material.uniforms.uDt.value = dt
+    U.uTime.value = T
+    U.uAsp.value = aspect()
+    U.uFeel.value = { sand: 0, spring: 1, silk: 2 }[P.feel]
+    U.uSpring.value = 6 + P.spring
+    U.uDamp.value = P.damping
+    U.uForce.value = P.force / W
+    U.uHeal.value = P.heal
+    U.uFlow.value = P.flow
+    gpu.compute()
+    uniforms.tSandOff.value = gpu.getCurrentRenderTarget(vOff).texture
+  }
+
+  return { uniforms, step, resize, startHands, toggleCamBg, state: P }
+}

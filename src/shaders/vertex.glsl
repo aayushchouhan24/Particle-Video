@@ -26,8 +26,8 @@ void main(){
     pos.z += cos(t * random.z) * 4. * uJitter;
     pos.z += sin(pos.x * .02 + t * 2.) * uWave;
 
-    // mouse / hands (shared touch engine, src/touch/displace.glsl)
-    pos += touchOffset(uv, uPlane, random);
+    // mouse / hands (Text From Shader physics, src/sand)
+    pos += touchOffset(uPlane);
 
     pos.x *= uScale + (sin(pos.y * .01 + t * 2.) * (1. - uScale));
     pos.y *= uScale + (cos(pos.z * .01 + t * 2.) * (1. - uScale));

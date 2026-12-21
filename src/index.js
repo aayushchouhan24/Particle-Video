@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { Pane } from 'tweakpane'
 import vertex from './shaders/vertex.glsl'
 import fragment from './shaders/fragment.glsl'
-import { createTouch, displaceChunk } from './touch/touch.js'
+import { createSand, displaceChunk } from './sand/sand.js'
 
 // Default clip. Set VIDEO_URL at build time to serve it from a CDN instead of the site.
 const VIDEO_URL = process.env.VIDEO_URL || 'video.mp4'
@@ -60,6 +60,7 @@ function build() {
   geometry.setAttribute('random', new THREE.BufferAttribute(new Float32Array(n * 3).map(() => Math.random() * 3), 3))
   points = new THREE.Points(geometry, material)
   scene.add(points)
+  touch.resize(geometry)
   params.particles = n
   material.uniforms.uPlane.value.set(w, h)
   pane.refresh()
@@ -129,7 +130,7 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight)
 })
 
-// Mouse and webcam hands: shared touch engine (src/touch, same code as Text From Shader)
+// Mouse and webcam hands: Text From Shader's physics, per particle on the GPU (src/sand)
 const ray = new THREE.Raycaster(), hit = new THREE.Vector3(), plane0 = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
 // screen point (NDC) -> uv on the video plane (z = 0)
 function toUv(nx, ny) {
@@ -138,7 +139,7 @@ function toUv(nx, ny) {
   if (!ray.ray.intersectPlane(plane0, hit)) return null
   return [hit.x / p.x + 0.5, hit.y / p.y + 0.5]
 }
-const touch = createTouch({
+const touch = createSand({
   renderer, folder: mouseFolder, toUv,
   aspect: () => material.uniforms.uPlane.value.x / material.uniforms.uPlane.value.y,
   onCamBg: (on) => renderer.setClearColor(params.background, on ? 0 : 1),
