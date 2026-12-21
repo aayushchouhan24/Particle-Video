@@ -1,0 +1,28 @@
+// Spring field over the video plane: rg = particle offset (plane uv units), ba = its velocity.
+// Colliders (mouse or hand joints) drag the field with their own speed and push it outwards;
+// a spring pulls every offset back to zero, so particles get thrown, then wobble home.
+precision highp float;
+#define MAX_COL 42
+uniform sampler2D uPrev;
+uniform float uDt, uAspect, uRadius, uPush, uDrag, uSpring, uDamp;
+uniform int uCount;
+uniform vec4 uCol[MAX_COL]; // xy = uv position, zw = uv velocity per second
+varying vec2 vUv;
+
+void main() {
+    vec4 s = texture2D(uPrev, vUv);
+    vec2 off = s.rg, vel = s.ba;
+    vel -= off * uSpring * uDt;
+    for (int i = 0; i < MAX_COL; i++) {
+        if (i >= uCount) break;
+        vec2 d = (vUv + off - uCol[i].xy) * vec2(uAspect, 1.);
+        float fall = smoothstep(uRadius, 0., length(d));
+        vel = mix(vel, uCol[i].zw, clamp(fall * uDrag * uDt, 0., 1.));
+        vel += normalize(d + 1e-5) / vec2(uAspect, 1.) * fall * uPush * uDt;
+    }
+    vel *= exp(-uDamp * uDt);
+    off += vel * uDt;
+    float l = length(off);
+    if (l > .6) off *= .6 / l;
+    gl_FragColor = vec4(off, vel);
+}

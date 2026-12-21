@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { Pane } from 'tweakpane'
 import vertex from './shaders/vertex.glsl'
 import fragment from './shaders/fragment.glsl'
+import fieldShader from './shaders/field.glsl'
 
 // Default clip. Set VIDEO_URL at build time to serve it from a CDN instead of the site.
 const VIDEO_URL = process.env.VIDEO_URL || 'video.mp4'
@@ -32,7 +33,7 @@ const params = {
   size: 3, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
   colorMode: 0, tint: '#7cc4ff', brightness: 1, round: false, additive: false,
   playbackRate: 1, playing: true, autoRotate: false, rotateSpeed: 1, background: '#000000',
-  particles: 0, mouse: true, mouseRadius: 0.2, mouseForce: 60,
+  particles: 0, mouse: true, mouseRadius: 0.12, mouseForce: 1, spring: 14, wobble: 2.2,
 }
 
 const u = (value) => ({ value })
@@ -42,7 +43,7 @@ const material = new THREE.ShaderMaterial({
     uJitter: u(params.jitter), uSpeed: u(params.speed), uSize: u(params.size), uThreshold: u(params.threshold),
     uWave: u(params.wave), uColorMode: u(params.colorMode), uTint: u(new THREE.Color(params.tint)),
     uBrightness: u(params.brightness), uRound: u(params.round),
-    uMouse: u(new THREE.Vector2(10, 10)), uAspect: u(innerWidth / innerHeight), uMouseRadius: u(params.mouseRadius), uMouseForce: u(0),
+    uField: u(null), uPlane: u(new THREE.Vector2(1, 1)),
   },
   vertexShader: vertex,
   fragmentShader: fragment,
@@ -60,6 +61,7 @@ function build() {
   points = new THREE.Points(geometry, material)
   scene.add(points)
   params.particles = n
+  material.uniforms.uPlane.value.set(w, h)
   pane.refresh()
 }
 video.addEventListener('loadedmetadata', build)
@@ -94,10 +96,13 @@ bindU(motion, 'jitter', 'uJitter', { min: 0, max: 10, step: 0.1 })
 bindU(motion, 'wave', 'uWave', { min: 0, max: 120 })
 bindU(motion, 'speed', 'uSpeed', { label: 'anim speed', min: 0, max: 5, step: 0.05 })
 
-const mouseFolder = pane.addFolder({ title: 'Mouse', expanded: false })
+const mouseFolder = pane.addFolder({ title: 'Mouse & hands', expanded: false })
+mouseFolder.addButton({ title: 'Use my hands (webcam)' }).on('click', startHands)
 mouseFolder.addBinding(params, 'mouse', { label: 'push particles' })
-bindU(mouseFolder, 'mouseRadius', 'uMouseRadius', { label: 'radius', min: 0.03, max: 0.8, step: 0.01 })
-mouseFolder.addBinding(params, 'mouseForce', { label: 'force', min: 0, max: 200 })
+mouseFolder.addBinding(params, 'mouseRadius', { label: 'radius', min: 0.03, max: 0.4, step: 0.01 })
+mouseFolder.addBinding(params, 'mouseForce', { label: 'force', min: 0, max: 3, step: 0.05 })
+mouseFolder.addBinding(params, 'spring', { label: 'spring back', min: 2, max: 40 })
+mouseFolder.addBinding(params, 'wobble', { label: 'damping', min: 0.5, max: 8, step: 0.1 })
 
 const look = pane.addFolder({ title: 'Colour', expanded: false })
 bindU(look, 'colorMode', 'uColorMode', { label: 'mode', options: { video: 0, mono: 1, tint: 2 } })
@@ -130,22 +135,111 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight)
 })
 
-// Mouse: particles near the pointer on screen are pushed away (the shader compares screen positions)
-const mouseTarget = new THREE.Vector2(10, 10)
-let hovering = false
-renderer.domElement.addEventListener('pointermove', (e) => {
-  mouseTarget.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1)
-  hovering = true
+// Spring field, simulated on the GPU in two ping-pong render targets (see shaders/field.glsl)
+const FIELD = 128
+const rt = () => new THREE.WebGLRenderTarget(FIELD, FIELD, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
+let fieldA = rt(), fieldB = rt()
+const MAX_COL = 42
+const fieldMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uPrev: u(null), uDt: u(0), uAspect: u(16 / 9), uRadius: u(0), uPush: u(0), uDrag: u(0), uSpring: u(0), uDamp: u(0),
+    uCount: u(0), uCol: u([...Array(MAX_COL)].map(() => new THREE.Vector4())),
+  },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+  fragmentShader: fieldShader,
 })
-renderer.domElement.addEventListener('pointerleave', () => (hovering = false))
+const fieldScene = new THREE.Scene()
+fieldScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), fieldMat))
+const fieldCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+renderer.setRenderTarget(fieldA); renderer.clear(); renderer.setRenderTarget(fieldB); renderer.clear(); renderer.setRenderTarget(null)
+
+// Screen point (NDC) -> uv on the video plane (z = 0)
+const ray = new THREE.Raycaster(), hit = new THREE.Vector3(), plane0 = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
+function toUv(nx, ny) {
+  const p = material.uniforms.uPlane.value
+  ray.setFromCamera({ x: nx, y: ny }, camera)
+  if (!ray.ray.intersectPlane(plane0, hit)) return null
+  return [hit.x / p.x + 0.5, hit.y / p.y + 0.5]
+}
+// Colliders keep their previous uv to get a velocity
+const track = (c, uv, dt) => {
+  if (!uv) { c.on = false; return }
+  if (c.on) { c.vx = THREE.MathUtils.clamp((uv[0] - c.x) / dt, -6, 6); c.vy = THREE.MathUtils.clamp((uv[1] - c.y) / dt, -6, 6) } else c.vx = c.vy = 0
+  c.x = uv[0]; c.y = uv[1]; c.on = true
+}
+
+const mouse = { on: false, x: 0, y: 0, vx: 0, vy: 0 }
+let pointer = null, lastMove = 0
+renderer.domElement.addEventListener('pointermove', (e) => { pointer = [(e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1]; lastMove = performance.now() })
+renderer.domElement.addEventListener('pointerleave', () => (pointer = null))
+
+// Webcam hands (MediaPipe Hand Landmarker, up to two hands = 42 colliders)
+const hands = [...Array(MAX_COL)].map(() => ({ on: false, x: 0, y: 0, vx: 0, vy: 0 }))
+let handPts = [] // latest landmarks in NDC
+let handsOn = false
+async function startHands() {
+  if (handsOn) return
+  handsOn = true
+  try {
+    const cdn = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14'
+    const { FilesetResolver, HandLandmarker } = await import(/* webpackIgnore: true */ cdn + '/vision_bundle.mjs')
+    const files = await FilesetResolver.forVisionTasks(cdn + '/wasm')
+    const tracker = await HandLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: 'GPU' },
+      runningMode: 'VIDEO', numHands: 2,
+    })
+    const cam = Object.assign(document.createElement('video'), { muted: true, playsInline: true })
+    cam.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } })
+    await cam.play()
+    const loop = () => {
+      const res = tracker.detectForVideo(cam, performance.now()).landmarks || []
+      handPts = res.slice(0, 2).flatMap((lm) => lm.map((p) => [(0.5 - p.x) * 2.3, (0.5 - p.y) * 2.3])) // mirrored, a bit past the edges
+      requestAnimationFrame(loop)
+    }
+    loop()
+  } catch (err) {
+    console.error(err)
+    handsOn = false
+    alert('Camera unavailable: use the mouse.')
+  }
+}
+
+function stepField(dt) {
+  const U = fieldMat.uniforms, p = material.uniforms.uPlane.value
+  let n = 0
+  if (handPts.length) {
+    handPts.forEach((pt, i) => track(hands[i], toUv(pt[0], pt[1]), dt))
+    for (let i = handPts.length; i < MAX_COL; i++) hands[i].on = false
+    for (const c of hands) if (c.on) U.uCol.value[n++].set(c.x, c.y, c.vx, c.vy)
+  } else if (params.mouse && pointer && !controls.dragging) {
+    track(mouse, toUv(pointer[0], pointer[1]), dt)
+    if (performance.now() - lastMove > 60) mouse.vx = mouse.vy = 0 // resting cursor only pushes
+    if (mouse.on) U.uCol.value[n++].set(mouse.x, mouse.y, mouse.vx, mouse.vy)
+  } else mouse.on = false
+  Object.assign(U.uDt, { value: dt })
+  U.uCount.value = n
+  U.uAspect.value = p.x / p.y
+  U.uRadius.value = handPts.length ? params.mouseRadius * 0.6 : params.mouseRadius
+  U.uPush.value = params.mouseForce * 1.2
+  U.uDrag.value = params.mouseForce * 14
+  U.uSpring.value = params.spring
+  U.uDamp.value = params.wobble
+  U.uPrev.value = fieldA.texture
+  renderer.setRenderTarget(fieldB)
+  renderer.render(fieldScene, fieldCam)
+  renderer.setRenderTarget(null);
+  [fieldA, fieldB] = [fieldB, fieldA]
+  material.uniforms.uField.value = fieldA.texture
+}
+controls.addEventListener('start', () => (controls.dragging = true))
+controls.addEventListener('end', () => (controls.dragging = false))
 
 load(VIDEO_URL)
 const clock = new THREE.Clock()
 renderer.setAnimationLoop(() => {
-  material.uniforms.time.value = clock.getElapsedTime()
-  const { uMouse, uMouseForce } = material.uniforms
-  uMouse.value.lerp(mouseTarget, 0.2)
-  uMouseForce.value += ((params.mouse && hovering ? params.mouseForce : 0) - uMouseForce.value) * 0.08
+  const dt = Math.min(clock.getDelta(), 1 / 30)
+  material.uniforms.time.value = clock.elapsedTime
+  stepField(dt)
   controls.update()
   renderer.render(scene, camera)
 })
