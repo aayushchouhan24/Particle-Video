@@ -179,9 +179,10 @@ renderer.domElement.addEventListener('pointerleave', () => (pointer = null))
 
 // Webcam: one stream for the hands and the optional background (mirrored, object-fit: cover, behind the canvas)
 const camVideo = Object.assign(document.createElement('video'), { muted: true, playsInline: true })
-camVideo.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);filter:brightness(.45) saturate(.8);z-index:-1;display:none'
+camVideo.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);filter:brightness(.45) saturate(.8);z-index:0;display:none'
 document.body.prepend(camVideo)
-renderer.domElement.style.position = 'relative'
+renderer.domElement.style.cssText += ';position:relative;z-index:1'
+document.head.append(Object.assign(document.createElement('style'), { textContent: '.tp-dfwv{z-index:3}' })) // panel above the canvas
 let camPromise = null
 const getCam = () => (camPromise ||= navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } }).then(async (st) => { camVideo.srcObject = st; await camVideo.play(); return camVideo }))
 async function toggleCamBg() {
