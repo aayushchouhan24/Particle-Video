@@ -15,6 +15,11 @@ uniform vec2 uPlane;      // plane size in world units
 attribute vec3 random;
 varying vec2 vuv;
 varying float vLum;
+varying float vAlpha;  // fades points that would be thinner than MIN_PX instead of letting them flicker
+varying float vShade;  // depth cue: points further back are a little darker, so the picture reads as 3D
+uniform float uShade;
+uniform float uCamDist;
+#define MIN_PX 1.6
 
 void main(){
     vec3 pos = position;
@@ -40,6 +45,9 @@ void main(){
     // hide points darker than the threshold
     // one grid step, projected to pixels at this depth; round points need a bit more to close the gaps
     float fill = uSpacing * projectionMatrix[1][1] * .5 * uViewH / -viewPosition.z;
-    gl_PointSize = lum < uThreshold ? 0. : max(1., fill * uSize * (1. + .5 * uJitter * .25) * (uRound ? 1.42 : 1.));
+    float px = fill * uSize * (1. + .5 * uJitter * .25) * (uRound ? 1.42 : 1.);
+    vAlpha = clamp(px * px / (MIN_PX * MIN_PX), .15, 1.);
+    gl_PointSize = lum < uThreshold ? 0. : max(MIN_PX, px);
+    vShade = 1. - uShade * smoothstep(-.3, 1., (-viewPosition.z - uCamDist) / (uDepth + uPlane.y * .5));
     vuv = uv;
 }

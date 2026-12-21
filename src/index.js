@@ -30,8 +30,8 @@ videoTexture.minFilter = videoTexture.magFilter = THREE.LinearFilter
 
 const params = {
   density: 3, // video pixels per particle (lower = more particles)
-  size: 1, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
-  colorMode: 0, tint: '#7cc4ff', brightness: 1, round: false, additive: false,
+  size: 0.55, shade: 0.45, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
+  colorMode: 0, tint: '#7cc4ff', brightness: 1, round: true, additive: false,
   playbackRate: 1, playing: true, autoRotate: false, rotateSpeed: 1, background: '#000000',
   particles: 0,
 }
@@ -40,7 +40,7 @@ const u = (value) => ({ value })
 const material = new THREE.ShaderMaterial({
   uniforms: {
     videoTexture: u(videoTexture), time: u(0), uScale: u(params.scale), uDepth: u(params.depth),
-    uJitter: u(params.jitter), uSpeed: u(params.speed), uSize: u(params.size), uSpacing: u(params.density), uViewH: u(renderer.getDrawingBufferSize(new THREE.Vector2()).y), uThreshold: u(params.threshold),
+    uJitter: u(params.jitter), uSpeed: u(params.speed), uSize: u(params.size), uShade: u(params.shade), uCamDist: u(1), uSpacing: u(params.density), uViewH: u(renderer.getDrawingBufferSize(new THREE.Vector2()).y), uThreshold: u(params.threshold),
     uWave: u(params.wave), uColorMode: u(params.colorMode), uTint: u(new THREE.Color(params.tint)),
     uBrightness: u(params.brightness), uRound: u(params.round),
     uPlane: u(new THREE.Vector2(1, 1)),
@@ -88,6 +88,7 @@ grid.addBinding(params, 'density', { label: 'px per particle', min: 1, max: 12, 
 grid.addBinding(params, 'particles', { label: 'count', readonly: true, format: (v) => Math.round(v).toLocaleString() })
 const bindU = (folder, key, uniform, opts) => folder.addBinding(params, key, opts).on('change', ({ value }) => (material.uniforms[uniform].value = value))
 bindU(grid, 'size', 'uSize', { label: 'size (1 = no gaps)', min: 0.2, max: 4, step: 0.05 })
+bindU(grid, 'shade', 'uShade', { label: 'depth shading', min: 0, max: 1, step: 0.01 })
 bindU(grid, 'round', 'uRound', { label: 'round points' })
 bindU(grid, 'threshold', 'uThreshold', { label: 'hide below', min: 0, max: 1, step: 0.01 })
 
@@ -148,5 +149,6 @@ renderer.setAnimationLoop(() => {
   material.uniforms.time.value = clock.elapsedTime
   touch.step(dt, !controls.dragging)
   controls.update()
+  material.uniforms.uCamDist.value = camera.position.distanceTo(controls.target)
   renderer.render(scene, camera)
 })
