@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { GPUComputationRenderer } from 'three/examples/jsm/misc/GPUComputationRenderer.js'
 import velShader from './vel.glsl'
 import offShader from './off.glsl'
+import fieldShader from './field.glsl'
 
 const W = 7.5, MAX_COL = 60
 const BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 8], [9, 10], [10, 11], [11, 12], [13, 14], [14, 15], [15, 16], [17, 18], [18, 19], [19, 20]]
@@ -14,14 +15,30 @@ const PALM = [[0, 5], [0, 9], [0, 13], [0, 17], [5, 9], [9, 13], [13, 17], [5, 1
 export const displaceChunk = /* glsl */ `
 uniform sampler2D tSandOff;
 uniform float uTanHalf;
-vec3 touchView(vec2 uv, float dist) { return texture2D(tSandOff, uv).xyz * 2. * uTanHalf * dist; }
+uniform float uSilk, uFieldMode;
+vec3 touchView(vec2 uv, float dist) { return texture2D(tSandOff, uv).xyz * 2. * uTanHalf * dist * (1. - uFieldMode); }
+// old modes (spring sheet, dust + silk): offset from the spring field, in object space (v5 build, unchanged)
+uniform sampler2D uField, uFieldZ;
+vec3 fieldOffset(vec2 uv, vec3 random, vec2 plane) {
+    if (uFieldMode < .5) return vec3(0.);
+    vec2 off = texture2D(uField, uv).rg;
+    float m = length(off);
+    vec2 dir = off / (m + 1e-5), side = vec2(-dir.y, dir.x);
+    float r1 = fract(random.x * 7.13), r2 = fract(random.y * 3.71) - .5, r3 = fract(random.z * 5.29);
+    float hit = m * plane.y;
+    vec3 dust = vec3(dir * hit * (.25 + 1.5 * r1) + side * hit * r2 * 2.2, hit * (.4 + 3. * r3));
+    vec3 silk = vec3(off * plane, hit * 1.2);
+    vec3 p = mix(dust, silk, uSilk);
+    p.z += texture2D(uFieldZ, uv).r * plane.y * mix(.5 + 1.5 * r3, 1., uSilk);
+    return p;
+}
 `
 const MAX_CELLS = 1 << 20 // the sim grid is capped near 1M cells; denser videos share a cell between a few particles
 
 export function createSand({ renderer, camera, material, folder, onCamBg = () => {} }) {
   // same controls and defaults as Text From Shader's Physics panel
-  const P = { feel: 'sand', flow: 1, spring: 22, heal: 0.35, damping: 3.2, force: 40, radius: 0.9, handSize: 1, mouse: true, camBg: false, hands: false }
-  const uniforms = { tSandOff: { value: null }, uTanHalf: { value: 1 } }
+  const P = { mode: 'sand', feel: 'sand', flow: 1, spring: 22, heal: 0.35, damping: 3.2, force: 40, radius: 0.9, handSize: 1, mouse: true, camBg: false, hands: false }
+  const uniforms = { tSandOff: { value: null }, uTanHalf: { value: 1 }, uField: { value: null }, uFieldZ: { value: null }, uSilk: { value: 0 }, uFieldMode: { value: 0 } }
   let gpu = null, vOff, vVel, size = 0
 
   function resize(cols, rows) {
@@ -125,22 +142,124 @@ export function createSand({ renderer, camera, material, folder, onCamBg = () =>
     }
   }
 
+  // Old modes, each with its own settings (v2 spring sheet, v5 dust + silk)
+  const F = {
+    sheet: { radius: 0.12, force: 1, spring: 14, wobble: 2.2 },
+    dust: { feel: 'dust', radius: 0.08, force: 1, spring: 26, wobble: 4 },
+  }
+  const DUST_FEELS = { dust: { radius: 0.08, spring: 26, wobble: 4 }, silk: { radius: 0.12, spring: 14, wobble: 2.2 } }
+
   if (folder) {
+    const groups = { sand: [], sheet: [], dust: [] }
+    const show = () => { for (const k in groups) for (const b of groups[k]) b.hidden = k !== P.mode }
+    folder.addBinding(P, 'mode', { options: { 'spring sheet': 'sheet', 'dust + silk': 'dust', 'sand / old / silk': 'sand' } }).on('change', () => { show(); clearField() })
     folder.addButton({ title: 'Use my hands (webcam)' }).on('click', startHands)
     folder.addButton({ title: 'Webcam background on/off' }).on('click', toggleCamBg)
     folder.addBinding(P, 'mouse', { label: 'mouse pushes' })
-    folder.addBinding(P, 'feel', { options: { sand: 'sand', 'old (bouncy)': 'spring', silk: 'silk' } })
-    folder.addBinding(P, 'flow', { label: 'heal swirl', min: 0, max: 3 })
-    folder.addBinding(P, 'spring', { label: 'pull to shape', min: 4, max: 60 })
-    folder.addBinding(P, 'heal', { label: 'heal speed', min: 0.05, max: 2 })
-    folder.addBinding(P, 'damping', { min: 0.5, max: 10 })
-    folder.addBinding(P, 'force', { label: 'push force', min: 5, max: 120 })
-    folder.addBinding(P, 'radius', { label: 'mouse radius', min: 0.2, max: 3 })
-    folder.addBinding(P, 'handSize', { label: 'hand thickness', min: 0.3, max: 3 })
+    groups.sand.push(
+      folder.addBinding(P, 'feel', { options: { sand: 'sand', 'old (bouncy)': 'spring', silk: 'silk' } }),
+      folder.addBinding(P, 'flow', { label: 'heal swirl', min: 0, max: 3 }),
+      folder.addBinding(P, 'spring', { label: 'pull to shape', min: 4, max: 60 }),
+      folder.addBinding(P, 'heal', { label: 'heal speed', min: 0.05, max: 2 }),
+      folder.addBinding(P, 'damping', { min: 0.5, max: 10 }),
+      folder.addBinding(P, 'force', { label: 'push force', min: 5, max: 120 }),
+      folder.addBinding(P, 'radius', { label: 'mouse radius', min: 0.2, max: 3 }),
+      folder.addBinding(P, 'handSize', { label: 'hand thickness', min: 0.3, max: 3 }),
+    )
+    const d = F.dust
+    groups.dust.push(folder.addBinding(d, 'feel', { options: { dust: 'dust', silk: 'silk' } }).on('change', ({ value }) => { Object.assign(d, DUST_FEELS[value]); folder.refresh() }))
+    for (const k of ['sheet', 'dust']) groups[k].push(
+      folder.addBinding(F[k], 'radius', { min: 0.03, max: 0.4, step: 0.01 }),
+      folder.addBinding(F[k], 'force', { min: 0, max: 3, step: 0.05 }),
+      folder.addBinding(F[k], 'spring', { label: 'spring back', min: 2, max: 40 }),
+      folder.addBinding(F[k], 'wobble', { label: 'damping', min: 0.5, max: 8, step: 0.1 }),
+    )
+    show()
+  }
+
+  // Spring field for the old modes, simulated in ping-pong render targets (field.glsl)
+  const FIELD = 128
+  const rt = () => new THREE.WebGLRenderTarget(FIELD, FIELD, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
+  let fA = rt(), fB = rt(), zA = rt(), zB = rt()
+  const vecs = (V) => [...Array(MAX_COL)].map(() => new V())
+  const fieldMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uPrev: { value: null }, uMax: { value: 0.22 }, uDt: { value: 0 }, uAspect: { value: 16 / 9 }, uPush: { value: 0 }, uDrag: { value: 0 }, uSpring: { value: 0 }, uDamp: { value: 0 },
+      uCount: { value: 0 }, uZ: { value: 0 }, uFrom: { value: vecs(THREE.Vector2) }, uCol: { value: vecs(THREE.Vector4) }, uExt: { value: vecs(THREE.Vector4) },
+    },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+    fragmentShader: fieldShader,
+  })
+  const fScene = new THREE.Scene(), fCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  fScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), fieldMat))
+  function clearField() {
+    for (const t of [fA, fB, zA, zB]) { renderer.setRenderTarget(t); renderer.clear() }
+    renderer.setRenderTarget(null)
+  }
+  clearField()
+
+  // screen point -> uv on the video plane (z = 0), as the old builds did
+  const ray = new THREE.Raycaster(), hitP = new THREE.Vector3(), plane0 = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
+  const ndcToUv = (nx, ny) => {
+    const p = material.uniforms.uPlane.value
+    ray.setFromCamera({ x: nx, y: ny }, camera)
+    return ray.ray.intersectPlane(plane0, hitP) ? [hitP.x / p.x + 0.5, hitP.y / p.y + 0.5] : null
+  }
+  const hToUv = (x, y) => ndcToUv(x * 2 * innerHeight / innerWidth, y * 2) // inverse of toH
+  const fm = { on: false, x: 0, y: 0, px: 0, py: 0, vx: 0, vy: 0, last: 0 }
+  el.addEventListener('pointermove', () => (fm.last = performance.now()))
+
+  function stepField(dt, active) {
+    const U = fieldMat.uniforms, p = material.uniforms.uPlane.value, asp = p.x / p.y, S = F[P.mode]
+    const caps = []
+    // hands: the same capsules as sand mode, moved from screen heights onto the plane
+    for (const c of handCaps) {
+      const A = hToUv(c.ax, c.ay), B = hToUv(c.bx, c.by), V = hToUv(c.bx + c.vx * 0.02, c.by + c.vy * 0.02), R = hToUv(c.bx + c.r, c.by)
+      if (!A || !B || !V || !R) continue
+      caps.push({ ax: A[0], ay: A[1], bx: B[0], by: B[1], vx: (V[0] - B[0]) / 0.02, vy: (V[1] - B[1]) / 0.02, r: Math.hypot((R[0] - B[0]) * asp, R[1] - B[1]), z: c.z * 0.5, vz: c.vz * 0.5 })
+      if (caps.length >= MAX_COL) break
+    }
+    if (!caps.length && P.mouse && pointer && active) {
+      const uv = ndcToUv(pointer[0], pointer[1])
+      if (uv) {
+        // sweep from last frame's position, so fast strokes stay one smooth line
+        if (fm.on) { fm.vx = THREE.MathUtils.clamp((uv[0] - fm.x) / dt, -6, 6); fm.vy = THREE.MathUtils.clamp((uv[1] - fm.y) / dt, -6, 6) } else fm.vx = fm.vy = 0
+        fm.px = fm.on ? fm.x : uv[0]; fm.py = fm.on ? fm.y : uv[1]
+        fm.x = uv[0]; fm.y = uv[1]; fm.on = true
+        if (performance.now() - fm.last > 60) fm.vx = fm.vy = 0 // resting cursor only pushes
+        caps.push({ ax: fm.px, ay: fm.py, bx: fm.x, by: fm.y, vx: fm.vx, vy: fm.vy, r: S.radius, z: 0, vz: 0 })
+      } else fm.on = false
+    } else fm.on = false
+    caps.forEach((c, i) => {
+      U.uFrom.value[i].set(c.ax, c.ay)
+      U.uCol.value[i].set(c.bx, c.by, c.vx, c.vy)
+      U.uExt.value[i].set(c.r, c.z, c.vz, 0)
+    })
+    U.uCount.value = caps.length
+    U.uDt.value = dt
+    U.uAspect.value = asp
+    const silk = P.mode === 'sheet' || S.feel === 'silk'
+    U.uPush.value = S.force * (silk ? 1.2 : 2.2)
+    U.uMax.value = silk ? 0.6 : 0.22
+    U.uDrag.value = S.force * (silk ? 14 : 5)
+    U.uSpring.value = S.spring
+    U.uDamp.value = S.wobble
+    U.uZ.value = 0; U.uPrev.value = fA.texture
+    renderer.setRenderTarget(fB); renderer.render(fScene, fCam);
+    [fA, fB] = [fB, fA]
+    U.uZ.value = 1; U.uPrev.value = zA.texture
+    renderer.setRenderTarget(zB); renderer.render(fScene, fCam);
+    [zA, zB] = [zB, zA]
+    renderer.setRenderTarget(null)
+    uniforms.uField.value = fA.texture
+    uniforms.uFieldZ.value = zA.texture
+    uniforms.uSilk.value = silk ? 1 : 0
   }
 
   let T = 0
   function step(dt, active = true) {
+    uniforms.uFieldMode.value = P.mode === 'sand' ? 0 : 1
+    if (P.mode !== 'sand') { moved = false; return stepField(dt, active) }
     if (!gpu) return
     T += dt
     let caps = handCaps
