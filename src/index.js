@@ -150,7 +150,7 @@ const MAX_COL = 42
 const fieldMat = new THREE.ShaderMaterial({
   uniforms: {
     uPrev: u(null), uMax: u(0.22), uDt: u(0), uAspect: u(16 / 9), uRadius: u(0), uPush: u(0), uDrag: u(0), uSpring: u(0), uDamp: u(0),
-    uCount: u(0), uCol: u([...Array(MAX_COL)].map(() => new THREE.Vector4())),
+    uCount: u(0), uCol: u([...Array(MAX_COL)].map(() => new THREE.Vector4())), uFrom: u([...Array(MAX_COL)].map(() => new THREE.Vector2())),
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
   fragmentShader: fieldShader,
@@ -171,6 +171,7 @@ function toUv(nx, ny) {
 // Colliders keep their previous uv to get a velocity
 const track = (c, uv, dt) => {
   if (!uv) { c.on = false; return }
+  c.px = c.on ? c.x : uv[0]; c.py = c.on ? c.y : uv[1]
   if (c.on) { c.vx = THREE.MathUtils.clamp((uv[0] - c.x) / dt, -6, 6); c.vy = THREE.MathUtils.clamp((uv[1] - c.y) / dt, -6, 6) } else c.vx = c.vy = 0
   c.x = uv[0]; c.y = uv[1]; c.on = true
 }
@@ -217,11 +218,11 @@ function stepField(dt) {
   if (handPts.length) {
     handPts.forEach((pt, i) => track(hands[i], toUv(pt[0], pt[1]), dt))
     for (let i = handPts.length; i < MAX_COL; i++) hands[i].on = false
-    for (const c of hands) if (c.on) U.uCol.value[n++].set(c.x, c.y, c.vx, c.vy)
+    for (const c of hands) if (c.on) { U.uFrom.value[n].set(c.px, c.py); U.uCol.value[n++].set(c.x, c.y, c.vx, c.vy) }
   } else if (params.mouse && pointer && !controls.dragging) {
     track(mouse, toUv(pointer[0], pointer[1]), dt)
     if (performance.now() - lastMove > 60) mouse.vx = mouse.vy = 0 // resting cursor only pushes
-    if (mouse.on) U.uCol.value[n++].set(mouse.x, mouse.y, mouse.vx, mouse.vy)
+    if (mouse.on) { U.uFrom.value[n].set(mouse.px, mouse.py); U.uCol.value[n++].set(mouse.x, mouse.y, mouse.vx, mouse.vy) }
   } else mouse.on = false
   Object.assign(U.uDt, { value: dt })
   U.uCount.value = n
