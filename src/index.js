@@ -33,7 +33,7 @@ const params = {
   size: 3, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
   colorMode: 0, tint: '#7cc4ff', brightness: 1, round: false, additive: false,
   playbackRate: 1, playing: true, autoRotate: false, rotateSpeed: 1, background: '#000000',
-  particles: 0, mouse: true, mouseRadius: 0.12, mouseForce: 1, spring: 14, wobble: 2.2,
+  particles: 0, mouse: true, style: 'dust', mouseRadius: 0.08, mouseForce: 1, spring: 26, wobble: 4,
 }
 
 const u = (value) => ({ value })
@@ -43,7 +43,7 @@ const material = new THREE.ShaderMaterial({
     uJitter: u(params.jitter), uSpeed: u(params.speed), uSize: u(params.size), uThreshold: u(params.threshold),
     uWave: u(params.wave), uColorMode: u(params.colorMode), uTint: u(new THREE.Color(params.tint)),
     uBrightness: u(params.brightness), uRound: u(params.round),
-    uField: u(null), uPlane: u(new THREE.Vector2(1, 1)),
+    uField: u(null), uPlane: u(new THREE.Vector2(1, 1)), uSilk: u(0),
   },
   vertexShader: vertex,
   fragmentShader: fragment,
@@ -99,6 +99,13 @@ bindU(motion, 'speed', 'uSpeed', { label: 'anim speed', min: 0, max: 5, step: 0.
 const mouseFolder = pane.addFolder({ title: 'Mouse & hands', expanded: false })
 mouseFolder.addButton({ title: 'Use my hands (webcam)' }).on('click', startHands)
 mouseFolder.addBinding(params, 'mouse', { label: 'push particles' })
+// dust: particles scatter one by one; silk: the picture moves as one stretchy sheet (each has its own feel)
+const STYLES = { dust: { mouseRadius: 0.08, spring: 26, wobble: 4 }, silk: { mouseRadius: 0.12, spring: 14, wobble: 2.2 } }
+mouseFolder.addBinding(params, 'style', { label: 'feel', options: { dust: 'dust', silk: 'silk' } }).on('change', ({ value }) => {
+  Object.assign(params, STYLES[value])
+  material.uniforms.uSilk.value = value === 'silk' ? 1 : 0
+  pane.refresh()
+})
 mouseFolder.addBinding(params, 'mouseRadius', { label: 'radius', min: 0.03, max: 0.4, step: 0.01 })
 mouseFolder.addBinding(params, 'mouseForce', { label: 'force', min: 0, max: 3, step: 0.05 })
 mouseFolder.addBinding(params, 'spring', { label: 'spring back', min: 2, max: 40 })
@@ -142,7 +149,7 @@ let fieldA = rt(), fieldB = rt()
 const MAX_COL = 42
 const fieldMat = new THREE.ShaderMaterial({
   uniforms: {
-    uPrev: u(null), uDt: u(0), uAspect: u(16 / 9), uRadius: u(0), uPush: u(0), uDrag: u(0), uSpring: u(0), uDamp: u(0),
+    uPrev: u(null), uMax: u(0.22), uDt: u(0), uAspect: u(16 / 9), uRadius: u(0), uPush: u(0), uDrag: u(0), uSpring: u(0), uDamp: u(0),
     uCount: u(0), uCol: u([...Array(MAX_COL)].map(() => new THREE.Vector4())),
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
@@ -220,8 +227,10 @@ function stepField(dt) {
   U.uCount.value = n
   U.uAspect.value = p.x / p.y
   U.uRadius.value = handPts.length ? params.mouseRadius * 0.6 : params.mouseRadius
-  U.uPush.value = params.mouseForce * 1.2
-  U.uDrag.value = params.mouseForce * 14
+  const silk = params.style === 'silk'
+  U.uPush.value = params.mouseForce * (silk ? 1.2 : 2.2)
+  U.uMax.value = silk ? 0.6 : 0.22
+  U.uDrag.value = params.mouseForce * (silk ? 14 : 5)
   U.uSpring.value = params.spring
   U.uDamp.value = params.wobble
   U.uPrev.value = fieldA.texture

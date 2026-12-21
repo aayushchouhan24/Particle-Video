@@ -4,7 +4,7 @@
 precision highp float;
 #define MAX_COL 42
 uniform sampler2D uPrev;
-uniform float uDt, uAspect, uRadius, uPush, uDrag, uSpring, uDamp;
+uniform float uDt, uAspect, uRadius, uPush, uDrag, uSpring, uDamp, uMax;
 uniform int uCount;
 uniform vec4 uCol[MAX_COL]; // xy = uv position, zw = uv velocity per second
 varying vec2 vUv;
@@ -23,6 +23,6 @@ void main() {
     vel *= exp(-uDamp * uDt);
     off += vel * uDt;
     float l = length(off);
-    if (l > .6) off *= .6 / l;
+    if (l > uMax) off *= uMax / l;
     gl_FragColor = vec4(off, vel);
 }
