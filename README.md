@@ -14,7 +14,7 @@ Any video turned into a 3D point cloud. Every point takes its colour from a vide
 - Tweakpane panel: particle density and count, point size and shape, depth, swirl, jitter, wave, animation speed
 - Colour modes (video, mono, tint), brightness, additive glow, background
 - Playback speed, pause, auto-rotate camera
-- Swipe the mouse, or turn on the webcam and use one or both hands: a spring field on the GPU drags the particles with your speed, then they wobble back (radius, force, spring and damping in the Mouse & hands panel)
+- Swipe the mouse, or turn on the webcam and use one or both hands: a spring field on the GPU drags the particles with your speed, then they wobble back. Feel: dust scatters each particle on its own, silk moves the picture as one stretchy sheet (radius, force, spring and damping in the Mouse & hands panel)
 
 ## Built with
 
