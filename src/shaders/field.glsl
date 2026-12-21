@@ -9,6 +9,8 @@ uniform sampler2D uPrev;
 uniform float uDt, uAspect, uPush, uDrag, uSpring, uDamp, uMax;
 uniform float uHold; // the spring only heals what has come to rest (speed below uHold): sand lies where it was thrown, then flows back
 uniform float uEdge; // 0 = soft falloff, near 1 = hard brush edge
+uniform float uDig;  // 1 = only a moving collider pushes (a resting one leaves no hole), 0 = always pushes
+uniform float uFlow, uTime; // healing grains drift through a slow flow field, so they stream home on curved paths
 uniform int uCount, uZ;
 uniform vec2 uFrom[MAX_COL]; // capsule start (uv)
 uniform vec4 uCol[MAX_COL];  // xy = capsule end (uv), zw = velocity (uv per second)
@@ -42,8 +44,11 @@ void main() {
         vec2 d = pa - ba * clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0., 1.);
         float fall = smoothstep(uExt[i].x, uExt[i].x * uEdge, length(d));
         vel = mix(vel, uCol[i].zw, clamp(fall * uDrag * uDt, 0., 1.));
-        vel += normalize(d + 1e-5) / asp * fall * uPush * uDt;
+        float shove = mix(1., min(1., length(uCol[i].zw) * 4.), uDig);
+        vel += normalize(d + 1e-5) / asp * fall * uPush * shove * uDt;
     }
+    float a = sin(vUv.x * 9. + uTime * .6) * 2.2 + cos(vUv.y * 11. - uTime * .4) * 2.2;
+    vel += vec2(cos(a), sin(a)) / asp * min(length(off), .15) * uFlow * (1. - smoothstep(0., uHold, length(vel))) * uDt;
     vel *= exp(-uDamp * uDt);
     off += vel * uDt;
     float l = length(off);

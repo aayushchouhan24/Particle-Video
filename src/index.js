@@ -33,7 +33,7 @@ const params = {
   size: 3, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
   colorMode: 0, tint: '#7cc4ff', brightness: 1, round: false, additive: false,
   playbackRate: 1, playing: true, autoRotate: false, rotateSpeed: 1, background: '#000000',
-  particles: 0, mouse: true, camBg: false, style: 'sand', mouseRadius: 0.06, mouseForce: 1, spring: 2.5, wobble: 9,
+  particles: 0, mouse: true, camBg: false, style: 'sand', mouseRadius: 0.06, mouseForce: 1, spring: 2.5, wobble: 9, flow: 1,
 }
 
 const u = (value) => ({ value })
@@ -43,7 +43,7 @@ const material = new THREE.ShaderMaterial({
     uJitter: u(params.jitter), uSpeed: u(params.speed), uSize: u(params.size), uThreshold: u(params.threshold),
     uWave: u(params.wave), uColorMode: u(params.colorMode), uTint: u(new THREE.Color(params.tint)),
     uBrightness: u(params.brightness), uRound: u(params.round),
-    uField: u(null), uFieldZ: u(null), uPlane: u(new THREE.Vector2(1, 1)), uSilk: u(0),
+    uField: u(null), uFieldZ: u(null), uPlane: u(new THREE.Vector2(1, 1)), uSilk: u(0), uGrain: u(1),
   },
   vertexShader: vertex,
   fragmentShader: fragment,
@@ -102,15 +102,18 @@ mouseFolder.addButton({ title: 'Webcam background on/off' }).on('click', () => t
 mouseFolder.addBinding(params, 'mouse', { label: 'push particles' })
 // dust: particles scatter one by one; silk: the picture moves as one stretchy sheet (each has its own feel)
 // sand: heavy friction and a weak spring that only acts once grains stop, so nothing bounces and it heals slowly
-const STYLES = { sand: { mouseRadius: 0.06, spring: 2.5, wobble: 9 }, silk: { mouseRadius: 0.12, spring: 14, wobble: 2.2 } }
-mouseFolder.addBinding(params, 'style', { label: 'feel', options: { sand: 'sand', silk: 'silk' } }).on('change', ({ value }) => {
+// dust: the original bouncy scatter; silk: the picture moves as one sheet
+const STYLES = { sand: { mouseRadius: 0.06, spring: 2.5, wobble: 9 }, dust: { mouseRadius: 0.08, spring: 26, wobble: 4 }, silk: { mouseRadius: 0.12, spring: 14, wobble: 2.2 } }
+mouseFolder.addBinding(params, 'style', { label: 'feel', options: { sand: 'sand', dust: 'dust', silk: 'silk' } }).on('change', ({ value }) => {
   Object.assign(params, STYLES[value])
   material.uniforms.uSilk.value = value === 'silk' ? 1 : 0
+  material.uniforms.uGrain.value = value === 'sand' ? 1 : 0
   pane.refresh()
 })
 mouseFolder.addBinding(params, 'mouseRadius', { label: 'radius', min: 0.03, max: 0.4, step: 0.01 })
 mouseFolder.addBinding(params, 'mouseForce', { label: 'force', min: 0, max: 3, step: 0.05 })
 mouseFolder.addBinding(params, 'spring', { label: 'heal speed', min: 0.5, max: 40 })
+mouseFolder.addBinding(params, 'flow', { label: 'heal swirl (sand)', min: 0, max: 3 })
 mouseFolder.addBinding(params, 'wobble', { label: 'friction', min: 0.5, max: 14, step: 0.1 })
 
 const look = pane.addFolder({ title: 'Colour', expanded: false })
@@ -152,7 +155,7 @@ const MAX_COL = 60
 const vecs = (V) => [...Array(MAX_COL)].map(() => new V())
 const fieldMat = new THREE.ShaderMaterial({
   uniforms: {
-    uPrev: u(null), uMax: u(0.22), uHold: u(0.04), uEdge: u(0.75), uDt: u(0), uAspect: u(16 / 9), uPush: u(0), uDrag: u(0), uSpring: u(0), uDamp: u(0),
+    uPrev: u(null), uMax: u(0.22), uHold: u(0.04), uEdge: u(0.75), uDig: u(1), uFlow: u(0), uTime: u(0), uDt: u(0), uAspect: u(16 / 9), uPush: u(0), uDrag: u(0), uSpring: u(0), uDamp: u(0),
     uCount: u(0), uZ: u(0), uFrom: u(vecs(THREE.Vector2)), uCol: u(vecs(THREE.Vector4)), uExt: u(vecs(THREE.Vector4)),
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
@@ -280,11 +283,15 @@ function stepField(dt) {
   U.uAspect.value = p.x / p.y
   const silk = params.style === 'silk'
   U.uPush.value = params.mouseForce * (silk ? 1.2 : 2.2)
-  U.uMax.value = silk ? 0.6 : 0.3
+  U.uMax.value = silk ? 0.6 : sand ? 0.3 : 0.22
   U.uDrag.value = params.mouseForce * (silk ? 14 : 5)
   U.uSpring.value = params.spring
-  U.uHold.value = silk ? 1e3 : 0.04
-  U.uEdge.value = silk ? 0 : 0.75
+  const sand = params.style === 'sand'
+  U.uHold.value = sand ? 0.04 : 1e3
+  U.uEdge.value = sand ? 0.75 : 0
+  U.uDig.value = sand ? 1 : 0
+  U.uFlow.value = sand ? params.flow * 6 : 0
+  U.uTime.value += dt
   U.uDamp.value = params.wobble
   // xy pass, then depth pass
   U.uZ.value = 0; U.uPrev.value = fieldA.texture

@@ -10,7 +10,8 @@ uniform sampler2D videoTexture;
 uniform sampler2D uField; // spring field: rg = offset in plane uv units
 uniform sampler2D uFieldZ; // depth field: r = depth offset in plane height units
 uniform vec2 uPlane;      // plane size in world units
-uniform float uSilk;      // 0 = sand (each grain on its own), 1 = silk (moves as one sheet)
+uniform float uSilk;      // 0 = grains scatter on their own, 1 = silk (moves as one sheet)
+uniform float uGrain;     // sand: each grain reads the field at its own nearby spot
 
 attribute vec3 random;
 varying vec2 vuv;
@@ -32,7 +33,7 @@ void main(){
     // mouse / hands: the spring field says how hard this spot was hit; each particle reacts on its own
     // (own strength, sideways spray and lift), so they scatter like dust instead of stretching as one sheet
     float r1 = fract(random.x * 7.13), r2 = fract(random.y * 3.71) - .5, r3 = fract(random.z * 5.29);
-    vec2 fuv = uv + vec2(r2, r1 - .5) * (1. - uSilk) * .012; // sand: each grain reads a nearby spot, so neighbours don't move as one
+    vec2 fuv = uv + vec2(r2, r1 - .5) * uGrain * .012; // sand: each grain reads a nearby spot, so neighbours don't move as one
     vec2 off = texture2D(uField, fuv).rg;
     float m = length(off);
     vec2 dir = off / (m + 1e-5), side = vec2(-dir.y, dir.x);
