@@ -3,7 +3,10 @@ uniform float uScale;
 uniform float uDepth;
 uniform float uJitter;
 uniform float uSpeed;
-uniform float uSize;
+uniform float uSize;     // 1 = points just touch their neighbours (no gaps)
+uniform float uSpacing;  // world distance between neighbouring particles (= px per particle)
+uniform float uViewH;    // drawing buffer height in pixels
+uniform bool uRound;
 uniform float uThreshold;
 uniform float uWave;
 uniform sampler2D videoTexture;
@@ -21,8 +24,9 @@ void main(){
     float t = time * uSpeed;
 
     pos.z += lum * uDepth;
-    pos.x += cos(t * random.x) * 1.5 * uJitter;
-    pos.y += sin(t * random.y) * 1.5 * uJitter;
+    // jitter in grid steps, so it shimmers without opening holes at any density
+    pos.x += cos(t * random.x) * .25 * uSpacing * uJitter;
+    pos.y += sin(t * random.y) * .25 * uSpacing * uJitter;
     pos.z += cos(t * random.z) * 4. * uJitter;
     pos.z += sin(pos.x * .02 + t * 2.) * uWave;
 
@@ -34,6 +38,8 @@ void main(){
     viewPosition.xyz += touchView(uv, -viewPosition.z);
     gl_Position = projectionMatrix * viewPosition;
     // hide points darker than the threshold
-    gl_PointSize = lum < uThreshold ? 0. : uSize * 800. / -viewPosition.z;
+    // one grid step, projected to pixels at this depth; round points need a bit more to close the gaps
+    float fill = uSpacing * projectionMatrix[1][1] * .5 * uViewH / -viewPosition.z;
+    gl_PointSize = lum < uThreshold ? 0. : max(1., fill * uSize * (1. + .5 * uJitter * .25) * (uRound ? 1.42 : 1.));
     vuv = uv;
 }

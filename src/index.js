@@ -30,7 +30,7 @@ videoTexture.minFilter = videoTexture.magFilter = THREE.LinearFilter
 
 const params = {
   density: 3, // video pixels per particle (lower = more particles)
-  size: 3, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
+  size: 1, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
   colorMode: 0, tint: '#7cc4ff', brightness: 1, round: false, additive: false,
   playbackRate: 1, playing: true, autoRotate: false, rotateSpeed: 1, background: '#000000',
   particles: 0,
@@ -40,7 +40,7 @@ const u = (value) => ({ value })
 const material = new THREE.ShaderMaterial({
   uniforms: {
     videoTexture: u(videoTexture), time: u(0), uScale: u(params.scale), uDepth: u(params.depth),
-    uJitter: u(params.jitter), uSpeed: u(params.speed), uSize: u(params.size), uThreshold: u(params.threshold),
+    uJitter: u(params.jitter), uSpeed: u(params.speed), uSize: u(params.size), uSpacing: u(params.density), uViewH: u(renderer.getDrawingBufferSize(new THREE.Vector2()).y), uThreshold: u(params.threshold),
     uWave: u(params.wave), uColorMode: u(params.colorMode), uTint: u(new THREE.Color(params.tint)),
     uBrightness: u(params.brightness), uRound: u(params.round),
     uPlane: u(new THREE.Vector2(1, 1)),
@@ -63,6 +63,7 @@ function build() {
   touch.resize(Math.max(1, Math.round(w / d)) + 1, Math.max(1, Math.round(h / d)) + 1)
   params.particles = n
   material.uniforms.uPlane.value.set(w, h)
+  material.uniforms.uSpacing.value = d
   pane.refresh()
 }
 video.addEventListener('loadedmetadata', build)
@@ -86,7 +87,7 @@ const grid = pane.addFolder({ title: 'Particles' })
 grid.addBinding(params, 'density', { label: 'px per particle', min: 1, max: 12, step: 1 }).on('change', build)
 grid.addBinding(params, 'particles', { label: 'count', readonly: true, format: (v) => Math.round(v).toLocaleString() })
 const bindU = (folder, key, uniform, opts) => folder.addBinding(params, key, opts).on('change', ({ value }) => (material.uniforms[uniform].value = value))
-bindU(grid, 'size', 'uSize', { min: 0.5, max: 12, step: 0.1 })
+bindU(grid, 'size', 'uSize', { label: 'size (1 = no gaps)', min: 0.2, max: 4, step: 0.05 })
 bindU(grid, 'round', 'uRound', { label: 'round points' })
 bindU(grid, 'threshold', 'uThreshold', { label: 'hide below', min: 0, max: 1, step: 0.01 })
 
@@ -127,6 +128,7 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
   renderer.setSize(innerWidth, innerHeight)
+  material.uniforms.uViewH.value = renderer.getDrawingBufferSize(new THREE.Vector2()).y
 })
 
 // Mouse and webcam hands: Text From Shader's physics, per particle on the GPU (src/sand)
