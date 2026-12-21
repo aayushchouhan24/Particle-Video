@@ -8,6 +8,7 @@ uniform float uThreshold;
 uniform float uWave;
 uniform sampler2D videoTexture;
 uniform sampler2D uField; // spring field: rg = offset in plane uv units
+uniform sampler2D uFieldZ; // depth field: r = depth offset in plane height units
 uniform vec2 uPlane;      // plane size in world units
 uniform float uSilk;      // 0 = dust (each particle scatters), 1 = silk (moves as one sheet)
 
@@ -38,6 +39,7 @@ void main(){
     vec3 dust = vec3(dir * hit * (.25 + 1.5 * r1) + side * hit * r2 * 2.2, hit * (.4 + 3. * r3));
     vec3 silk = vec3(off * uPlane, hit * 1.2);
     pos += mix(dust, silk, uSilk);
+    pos.z += texture2D(uFieldZ, uv).r * uPlane.y * mix(.5 + 1.5 * r3, 1., uSilk);
 
     pos.x *= uScale + (sin(pos.y * .01 + t * 2.) * (1. - uScale));
     pos.y *= uScale + (cos(pos.z * .01 + t * 2.) * (1. - uScale));
