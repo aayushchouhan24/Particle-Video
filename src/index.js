@@ -30,8 +30,8 @@ videoTexture.minFilter = videoTexture.magFilter = THREE.LinearFilter
 
 const params = {
   density: 3, // video pixels per particle (lower = more particles)
-  size: 0.55, shade: 0.45, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
-  colorMode: 0, tint: '#7cc4ff', brightness: 1, round: true, additive: false,
+  size: 1, shade: 0, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
+  colorMode: 0, tint: '#7cc4ff', brightness: 1, round: false, additive: false,
   playbackRate: 1, playing: true, autoRotate: false, rotateSpeed: 1, background: '#000000',
   particles: 0,
 }
@@ -47,7 +47,7 @@ const material = new THREE.ShaderMaterial({
   },
   vertexShader: displaceChunk + vertex,
   fragmentShader: fragment,
-  transparent: true,
+  transparent: false, // opaque points, depth-tested: no sorting artifacts
 })
 
 let points = null
