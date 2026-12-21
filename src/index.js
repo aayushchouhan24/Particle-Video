@@ -11,7 +11,7 @@ const VIDEO_URL = process.env.VIDEO_URL || 'video.mp4'
 
 const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 100000)
-camera.position.set(240, -90, 640)
+camera.position.set(0, 0, 640)
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true })
 renderer.setSize(innerWidth, innerHeight)
@@ -29,8 +29,8 @@ const videoTexture = new THREE.VideoTexture(video)
 videoTexture.minFilter = videoTexture.magFilter = THREE.LinearFilter
 
 const params = {
-  density: 3, // video pixels per particle (lower = more particles)
-  size: 1, shade: 0, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
+  density: 1, // video pixels per particle (lower = more particles)
+  size: 2, shade: 0, depth: 687, scale: 1, jitter: 0, speed: 1, wave: 0, threshold: 0,
   colorMode: 0, tint: '#7cc4ff', brightness: 1, round: false, additive: false,
   playbackRate: 1, playing: true, autoRotate: false, rotateSpeed: 1, background: '#000000',
   particles: 0,
@@ -51,6 +51,14 @@ const material = new THREE.ShaderMaterial({
 })
 
 let points = null
+// Straight-on view that fits the whole video on screen
+let camFitted = false
+function fitCamera() {
+  const { x: w, y: h } = material.uniforms.uPlane.value, t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+  camera.position.set(0, 0, Math.max(h / 2 / t, w / 2 / (t * camera.aspect)) * 1.08)
+  controls.target.set(0, 0, 0)
+  controls.update()
+}
 function build() {
   if (!video.videoWidth) return
   if (points) { points.geometry.dispose(); scene.remove(points) }
@@ -65,6 +73,7 @@ function build() {
   material.uniforms.uPlane.value.set(w, h)
   material.uniforms.uSpacing.value = d
   pane.refresh()
+  if (!camFitted) { camFitted = true; fitCamera() }
 }
 video.addEventListener('loadedmetadata', build)
 
@@ -115,7 +124,7 @@ look.addBinding(params, 'background').on('change', ({ value }) => renderer.setCl
 const cam = pane.addFolder({ title: 'Camera', expanded: false })
 cam.addBinding(params, 'autoRotate', { label: 'auto rotate' }).on('change', ({ value }) => (controls.autoRotate = value))
 cam.addBinding(params, 'rotateSpeed', { label: 'rotate speed', min: 0.1, max: 10 }).on('change', ({ value }) => (controls.autoRotateSpeed = value))
-cam.addButton({ title: 'Reset camera' }).on('click', () => { camera.position.set(240, -90, 640); controls.target.set(0, 0, 0) })
+cam.addButton({ title: 'Reset camera' }).on('click', fitCamera)
 
 // Upload: file picker or drag a video onto the page
 const fileInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'video/*', hidden: true })
