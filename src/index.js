@@ -104,7 +104,7 @@ mouseFolder.addBinding(params, 'mouse', { label: 'push particles' })
 // sand: heavy friction and a weak spring that only acts once grains stop, so nothing bounces and it heals slowly
 // dust: the original bouncy scatter; silk: the picture moves as one sheet
 const STYLES = { sand: { mouseRadius: 0.06, spring: 2.5, wobble: 9 }, dust: { mouseRadius: 0.08, spring: 26, wobble: 4 }, silk: { mouseRadius: 0.12, spring: 14, wobble: 2.2 } }
-mouseFolder.addBinding(params, 'style', { label: 'feel', options: { sand: 'sand', dust: 'dust', silk: 'silk' } }).on('change', ({ value }) => {
+mouseFolder.addBinding(params, 'style', { label: 'feel', options: { sand: 'sand', 'old (bouncy)': 'dust', silk: 'silk' } }).on('change', ({ value }) => {
   Object.assign(params, STYLES[value])
   material.uniforms.uSilk.value = value === 'silk' ? 1 : 0
   material.uniforms.uGrain.value = value === 'sand' ? 1 : 0
@@ -282,11 +282,11 @@ function stepField(dt) {
   U.uDt.value = dt
   U.uAspect.value = p.x / p.y
   const silk = params.style === 'silk'
+  const sand = params.style === 'sand'
   U.uPush.value = params.mouseForce * (silk ? 1.2 : 2.2)
   U.uMax.value = silk ? 0.6 : sand ? 0.3 : 0.22
   U.uDrag.value = params.mouseForce * (silk ? 14 : 5)
   U.uSpring.value = params.spring
-  const sand = params.style === 'sand'
   U.uHold.value = sand ? 0.04 : 1e3
   U.uEdge.value = sand ? 0.75 : 0
   U.uDig.value = sand ? 1 : 0
