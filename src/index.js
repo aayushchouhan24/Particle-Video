@@ -56,7 +56,7 @@ let camFitted = false
 function fitCamera() {
   const { x: w, y: h } = material.uniforms.uPlane.value, t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
   // pulled back, camera low looking up ~28° (bottom edge nearer and wider), aimed above the centre so the video sits low on screen
-  const dist = Math.max(h / 2 / t, w / 2 / (t * camera.aspect)) * 1.45, tilt = THREE.MathUtils.degToRad(28), ty = h * 0.14
+  const dist = Math.max(h / 2 / t, w / 2 / (t * camera.aspect)) * 1.8, tilt = THREE.MathUtils.degToRad(28), ty = h * 0.14
   controls.target.set(0, ty, 0)
   camera.position.set(0, ty - Math.sin(tilt) * dist, Math.cos(tilt) * dist)
   controls.update()
