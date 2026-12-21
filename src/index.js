@@ -33,7 +33,7 @@ const params = {
   size: 3, depth: 220, scale: 1, jitter: 1, speed: 1, wave: 0, threshold: 0,
   colorMode: 0, tint: '#7cc4ff', brightness: 1, round: false, additive: false,
   playbackRate: 1, playing: true, autoRotate: false, rotateSpeed: 1, background: '#000000',
-  particles: 0, mouse: true, camBg: false, style: 'dust', mouseRadius: 0.08, mouseForce: 1, spring: 26, wobble: 4,
+  particles: 0, mouse: true, camBg: false, style: 'sand', mouseRadius: 0.06, mouseForce: 1, spring: 2.5, wobble: 9,
 }
 
 const u = (value) => ({ value })
@@ -101,16 +101,17 @@ mouseFolder.addButton({ title: 'Use my hands (webcam)' }).on('click', startHands
 mouseFolder.addButton({ title: 'Webcam background on/off' }).on('click', () => toggleCamBg())
 mouseFolder.addBinding(params, 'mouse', { label: 'push particles' })
 // dust: particles scatter one by one; silk: the picture moves as one stretchy sheet (each has its own feel)
-const STYLES = { dust: { mouseRadius: 0.08, spring: 26, wobble: 4 }, silk: { mouseRadius: 0.12, spring: 14, wobble: 2.2 } }
-mouseFolder.addBinding(params, 'style', { label: 'feel', options: { dust: 'dust', silk: 'silk' } }).on('change', ({ value }) => {
+// sand: heavy friction and a weak spring that only acts once grains stop, so nothing bounces and it heals slowly
+const STYLES = { sand: { mouseRadius: 0.06, spring: 2.5, wobble: 9 }, silk: { mouseRadius: 0.12, spring: 14, wobble: 2.2 } }
+mouseFolder.addBinding(params, 'style', { label: 'feel', options: { sand: 'sand', silk: 'silk' } }).on('change', ({ value }) => {
   Object.assign(params, STYLES[value])
   material.uniforms.uSilk.value = value === 'silk' ? 1 : 0
   pane.refresh()
 })
 mouseFolder.addBinding(params, 'mouseRadius', { label: 'radius', min: 0.03, max: 0.4, step: 0.01 })
 mouseFolder.addBinding(params, 'mouseForce', { label: 'force', min: 0, max: 3, step: 0.05 })
-mouseFolder.addBinding(params, 'spring', { label: 'spring back', min: 2, max: 40 })
-mouseFolder.addBinding(params, 'wobble', { label: 'damping', min: 0.5, max: 8, step: 0.1 })
+mouseFolder.addBinding(params, 'spring', { label: 'heal speed', min: 0.5, max: 40 })
+mouseFolder.addBinding(params, 'wobble', { label: 'friction', min: 0.5, max: 14, step: 0.1 })
 
 const look = pane.addFolder({ title: 'Colour', expanded: false })
 bindU(look, 'colorMode', 'uColorMode', { label: 'mode', options: { video: 0, mono: 1, tint: 2 } })
@@ -144,14 +145,14 @@ addEventListener('resize', () => {
 })
 
 // Spring field, simulated on the GPU in two ping-pong render targets (see shaders/field.glsl)
-const FIELD = 128
+const FIELD = 256
 const rt = () => new THREE.WebGLRenderTarget(FIELD, FIELD, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
 let fieldA = rt(), fieldB = rt(), zA = rt(), zB = rt()
 const MAX_COL = 60
 const vecs = (V) => [...Array(MAX_COL)].map(() => new V())
 const fieldMat = new THREE.ShaderMaterial({
   uniforms: {
-    uPrev: u(null), uMax: u(0.22), uDt: u(0), uAspect: u(16 / 9), uPush: u(0), uDrag: u(0), uSpring: u(0), uDamp: u(0),
+    uPrev: u(null), uMax: u(0.22), uHold: u(0.04), uEdge: u(0.75), uDt: u(0), uAspect: u(16 / 9), uPush: u(0), uDrag: u(0), uSpring: u(0), uDamp: u(0),
     uCount: u(0), uZ: u(0), uFrom: u(vecs(THREE.Vector2)), uCol: u(vecs(THREE.Vector4)), uExt: u(vecs(THREE.Vector4)),
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
@@ -279,9 +280,11 @@ function stepField(dt) {
   U.uAspect.value = p.x / p.y
   const silk = params.style === 'silk'
   U.uPush.value = params.mouseForce * (silk ? 1.2 : 2.2)
-  U.uMax.value = silk ? 0.6 : 0.22
+  U.uMax.value = silk ? 0.6 : 0.3
   U.uDrag.value = params.mouseForce * (silk ? 14 : 5)
   U.uSpring.value = params.spring
+  U.uHold.value = silk ? 1e3 : 0.04
+  U.uEdge.value = silk ? 0 : 0.75
   U.uDamp.value = params.wobble
   // xy pass, then depth pass
   U.uZ.value = 0; U.uPrev.value = fieldA.texture
